@@ -1,0 +1,46 @@
+# A pretend on-prem server for building and testing agents: SQL Server running three
+# old-style business systems, plus a "lab" worker that adds each day's activity and writes
+# nightly CSV exports, the way legacy systems do. Start it with start.ps1, not directly.
+name: legacy-lab
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: ${MSSQL_ACCEPT_EULA:?Run start.ps1 first. It asks you to accept the SQL Server license.}
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${SA_PASSWORD:?Run start.ps1 first.}
+      TZ: Europe/London
+    # Only this computer can reach it.
+    ports: ["127.0.0.1:14333:1433"]
+    volumes:
+      - sqldata:/var/opt/mssql
+      # Drop .bak files here to add your own databases.
+      - ./backups:/var/opt/mssql/backups:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  lab:
+    build: ./lab
+    depends_on:
+      sql: { condition: service_healthy }
+    environment:
+      SA_PASSWORD: ${SA_PASSWORD}
+      READER_PASSWORD: ${READER_PASSWORD:?Run start.ps1 first.}
+      ORDERS_PASSWORD: ${ORDERS_PASSWORD:?Run start.ps1 again to add it.}
+      LAB_TZ: Europe/London
+    volumes:
+      - ./sql:/sql:ro
+      - ./backups:/backups:ro
+      - ./exports:/exports
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/ready"]
+      interval: 10s
+      retries: 60
+
+volumes:
+  sqldata: {}
