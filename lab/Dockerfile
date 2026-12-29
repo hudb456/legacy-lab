@@ -3,4 +3,5 @@ WORKDIR /app
 COPY package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY lab.mjs ./
+COPY validate-stock-level.mjs ./
 CMD ["node", "lab.mjs"]
