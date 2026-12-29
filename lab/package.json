@@ -2,6 +2,9 @@
   "name": "point-legacy-lab",
   "private": true,
   "type": "module",
-  "scripts": { "test:fabrix-stock": "node validate-fabrix-stock.mjs" },
+  "scripts": {
+    "test:fabrix-stock": "node validate-fabrix-stock.mjs",
+    "test:sales-demo": "node validate-sales-demo.mjs"
+  },
   "dependencies": { "mssql": "^11.0.1" }
 }

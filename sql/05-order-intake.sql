@@ -22,8 +22,8 @@ GO
 /*
   Adds one wholesale order. @Lines is JSON: [{"style":"CBL","colour":"Navy","size":"M","qty":4,"unitPrice":122.00}, ...]
   Returns the order number in @OrderNo. If @ExternalRef was sent before, returns that order's
-  number and adds nothing. Refuses, with a message saying why, an unknown customer, style,
-  colour or size, or a line without a quantity.
+  number and adds nothing. Refuses, with a message saying why, an unknown customer, a style and
+  colour not offered in the shipping season, an unknown size, or a line without a quantity.
 */
 CREATE OR ALTER PROCEDURE intake.usp_AddOrder
   @ExternalRef varchar(40),
@@ -49,6 +49,9 @@ BEGIN
     SET @msg = CONCAT(N'The sales system has no customer called "', @Customer, N'". Add them there first, or use their name as the sales system has it.');
     THROW 50002, @msg, 1;
   END
+  -- The season is the one shipping by the delivery date.
+  DECLARE @season char(4) = (SELECT TOP 1 SEASON_CD FROM dbo.SEASON_MST WHERE SHIP_FROM <= @DeliveryDate ORDER BY SHIP_FROM DESC);
+  IF @season IS NULL SET @season = (SELECT TOP 1 SEASON_CD FROM dbo.SEASON_MST ORDER BY SHIP_FROM);
 
   IF ISJSON(@Lines) <> 1 THROW 50003, N'The order lines can''t be read.', 1;
   -- Read wider than the tables allow, so a long value is refused below rather than cut short into another one.
@@ -63,13 +66,14 @@ BEGIN
   SELECT TOP 1 @msg = CONCAT(N'The sales system has no style ', l.STYLE_CD, N' in ', l.COLOUR, N'.')
   FROM @l l WHERE NOT EXISTS (SELECT 1 FROM dbo.STYLE_COL c WHERE c.STYLE_CD = l.STYLE_CD AND c.COLOUR = l.COLOUR);
   IF @msg IS NOT NULL THROW 50006, @msg, 1;
+  SELECT TOP 1 @msg = CONCAT(N'The sales system has no ', l.STYLE_CD, N' in ', l.COLOUR, N' for season ', @season, N'.')
+  FROM @l l WHERE NOT EXISTS (
+    SELECT 1 FROM dbo.STYLE_SEASON p WHERE p.SEASON_CD = @season AND p.STYLE_CD = l.STYLE_CD AND p.COLOUR = l.COLOUR
+  );
+  IF @msg IS NOT NULL THROW 50008, @msg, 1;
   SELECT TOP 1 @msg = CONCAT(N'The sales system has no size ', l.SIZE_CD, N'.')
   FROM @l l WHERE NOT EXISTS (SELECT 1 FROM dbo.SIZE_MST s WHERE s.SIZE_CD = l.SIZE_CD);
   IF @msg IS NOT NULL THROW 50007, @msg, 1;
-
-  -- The season is the one shipping by the delivery date.
-  DECLARE @season char(4) = (SELECT TOP 1 SEASON_CD FROM dbo.SEASON_MST WHERE SHIP_FROM <= @DeliveryDate ORDER BY SHIP_FROM DESC);
-  IF @season IS NULL SET @season = (SELECT TOP 1 SEASON_CD FROM dbo.SEASON_MST ORDER BY SHIP_FROM);
 
   BEGIN TRAN;
     SELECT @OrderNo = ORD_NO FROM intake.WEB_ORD WITH (UPDLOCK, HOLDLOCK) WHERE EXT_REF = @ExternalRef;

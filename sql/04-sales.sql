@@ -50,6 +50,8 @@ INSERT dbo.SEASON_MST VALUES
   ('SS27', 'Spring/Summer 2027', 'SS', 4, '2026-07-01', '2026-12-31', '2027-01-11');
 IF NOT EXISTS (SELECT 1 FROM dbo.GRP_MST)
 INSERT dbo.GRP_MST VALUES ('JMP', 'Jumpers'), ('CRD', 'Cardigans'), ('ACC', 'Accessories'), ('LWT', 'Lightweight knits');
+INSERT dbo.GRP_MST (GRP_CD, GRP_DESC)
+SELECT 'GLV', 'Gloves' WHERE NOT EXISTS (SELECT 1 FROM dbo.GRP_MST WHERE GRP_CD = 'GLV');
 IF NOT EXISTS (SELECT 1 FROM dbo.STYLE_MST)
 INSERT dbo.STYLE_MST VALUES
   ('CRW', 'Merino crew neck jumper', 'JMP', 'ALL', 0, 38.00, 85.00), ('VNK', 'Merino V-neck jumper', 'JMP', 'ALL', 0, 38.00, 85.00),
@@ -59,6 +61,9 @@ INSERT dbo.STYLE_MST VALUES
   ('BNE', 'Ribbed beanie', 'ACC', 'AW', 1, 9.00, 22.00), ('SCF', 'Lambswool scarf', 'ACC', 'AW', 1, 16.00, 39.00),
   ('MIT', 'Fingerless mitts', 'ACC', 'AW', 1, 8.00, 19.00), ('CTN', 'Cotton crew neck jumper', 'LWT', 'SS', 0, 32.00, 69.00),
   ('LIN', 'Linen blend knitted tee', 'LWT', 'SS', 0, 28.00, 59.00), ('BTN', 'Breton stripe jumper', 'LWT', 'SS', 0, 36.00, 79.00);
+INSERT dbo.STYLE_MST (STYLE_CD, STYLE_DESC, GRP_CD, SEASON_TYP, ONE_SIZE, WSP, RRP)
+SELECT 'GLO', 'Merino fingerless gloves', 'GLV', 'AW', 1, 26.00, 59.00
+WHERE NOT EXISTS (SELECT 1 FROM dbo.STYLE_MST WHERE STYLE_CD = 'GLO');
 IF NOT EXISTS (SELECT 1 FROM dbo.STYLE_COL)
 INSERT dbo.STYLE_COL (STYLE_CD, COLOUR)
 SELECT s.STYLE_CD, c.value FROM (VALUES
@@ -67,6 +72,13 @@ SELECT s.STYLE_CD, c.value FROM (VALUES
   ('CTC', 'Ecru,Sky blue,Navy'), ('BNE', 'Navy,Mustard,Burgundy,Grey marl'), ('SCF', 'Navy,Mustard,Burgundy,Grey marl'), ('MIT', 'Navy,Grey marl,Mustard'),
   ('CTN', 'Ecru,Sky blue,Navy,Sage'), ('LIN', 'Ecru,Sage,Sky blue'), ('BTN', 'Navy/Ecru,Red/Ecru')) s (STYLE_CD, COLS)
 CROSS APPLY STRING_SPLIT(s.COLS, ',') c;
+INSERT dbo.STYLE_COL (STYLE_CD, COLOUR)
+SELECT 'GLO', c.COLOUR
+FROM (VALUES ('Navy'), ('Oatmeal'), ('Burgundy')) c (COLOUR)
+WHERE NOT EXISTS (SELECT 1 FROM dbo.STYLE_COL x WHERE x.STYLE_CD = 'GLO' AND x.COLOUR = c.COLOUR);
+IF NOT EXISTS (SELECT 1 FROM sys.foreign_keys WHERE name = 'FK_ORD_LIN_STYLE_COLOUR' AND parent_object_id = OBJECT_ID('dbo.ORD_LIN'))
+  ALTER TABLE dbo.ORD_LIN WITH CHECK ADD CONSTRAINT FK_ORD_LIN_STYLE_COLOUR
+    FOREIGN KEY (STYLE_CD, COLOUR) REFERENCES dbo.STYLE_COL (STYLE_CD, COLOUR);
 IF NOT EXISTS (SELECT 1 FROM dbo.SIZE_MST)
 INSERT dbo.SIZE_MST VALUES ('S', 1, 2), ('M', 2, 4), ('L', 3, 4), ('XL', 4, 2), ('OS', 9, 12);
 IF NOT EXISTS (SELECT 1 FROM dbo.CUST_MST)
@@ -91,12 +103,16 @@ INSERT dbo.CUST_MST VALUES
   ('C00117', 'Halden & Co', 'Department store', 'UK', 'Midlands', 'Dan Reid', '2014-05-01', '2025-12-31', 28, 3, 10);
 IF NOT EXISTS (SELECT 1 FROM dbo.CUST_PREF)
 INSERT dbo.CUST_PREF (CUST_CD, GRP_CD, PCT)
-SELECT p.CUST_CD, g.GRP_CD, CASE g.GRP_CD WHEN 'JMP' THEN p.J WHEN 'CRD' THEN p.C WHEN 'ACC' THEN p.A ELSE p.L END
+SELECT p.CUST_CD, g.GRP_CD, CASE g.GRP_CD WHEN 'JMP' THEN p.J WHEN 'CRD' THEN p.C WHEN 'ACC' THEN p.A WHEN 'GLV' THEN 40 ELSE p.L END
 FROM (VALUES ('C00100', 60, 30, 40, 50), ('C00101', 70, 50, 60, 20), ('C00102', 70, 60, 60, 60), ('C00103', 20, 0, 90, 30), ('C00104', 50, 70, 40, 40),
              ('C00105', 80, 30, 30, 30), ('C00106', 60, 60, 50, 70), ('C00107', 60, 60, 70, 20), ('C00108', 60, 40, 50, 60), ('C00109', 40, 50, 60, 50),
              ('C00110', 90, 10, 30, 40), ('C00111', 20, 20, 80, 10), ('C00112', 70, 60, 30, 40), ('C00113', 80, 50, 60, 10), ('C00114', 50, 70, 30, 50),
              ('C00115', 60, 20, 70, 30), ('C00116', 30, 30, 60, 30), ('C00117', 60, 50, 50, 50)) p (CUST_CD, J, C, A, L)
 CROSS JOIN dbo.GRP_MST g;
+INSERT dbo.CUST_PREF (CUST_CD, GRP_CD, PCT)
+SELECT c.CUST_CD, 'GLV', 40
+FROM dbo.CUST_MST c
+WHERE NOT EXISTS (SELECT 1 FROM dbo.CUST_PREF p WHERE p.CUST_CD = c.CUST_CD AND p.GRP_CD = 'GLV');
 GO
 -- Adds one weekday's orders: customers order during each season's ordering window. Same day,
 -- same orders, so it's safe to rerun.
@@ -109,13 +125,55 @@ BEGIN
   BEGIN TRAN;
   DECLARE @nzd TABLE (STYLE_CD char(3) PRIMARY KEY, WSP decimal(8, 2), RRP decimal(8, 2));
   INSERT @nzd VALUES ('CRW', 85, 189), ('VNK', 85, 189), ('ZIP', 98, 219), ('FIS', 129, 299), ('GNS', 115, 269), ('CBL', 122, 279), ('SHW', 138, 319),
-    ('CTC', 89, 199), ('BNE', 20, 49), ('SCF', 36, 89), ('MIT', 18, 42), ('CTN', 71, 155), ('LIN', 62, 129), ('BTN', 80, 175);
+    ('CTC', 89, 199), ('BNE', 20, 49), ('SCF', 36, 89), ('MIT', 18, 42), ('CTN', 71, 155), ('LIN', 62, 129), ('BTN', 80, 175), ('GLO', 26, 59);
   UPDATE l SET UNIT_PRC = ROUND(l.UNIT_PRC * n.WSP / s.WSP, 2)
   FROM dbo.ORD_LIN l JOIN dbo.STYLE_MST s ON s.STYLE_CD = l.STYLE_CD JOIN @nzd n ON n.STYLE_CD = l.STYLE_CD;
   UPDATE s SET WSP = n.WSP, RRP = n.RRP FROM dbo.STYLE_MST s JOIN @nzd n ON n.STYLE_CD = s.STYLE_CD;
   DELETE lab.Money; INSERT lab.Money VALUES ('NZD');
   COMMIT;
 END
+GO
+IF OBJECT_ID('dbo.STYLE_SEASON') IS NULL
+CREATE TABLE dbo.STYLE_SEASON (
+  SEASON_CD char(4) NOT NULL REFERENCES dbo.SEASON_MST,
+  STYLE_CD char(3) NOT NULL,
+  COLOUR varchar(20) NOT NULL,
+  COST_PRC decimal(8, 2) NOT NULL,
+  SALE_PRC decimal(8, 2) NOT NULL,
+  RRP decimal(8, 2) NOT NULL,
+  CONSTRAINT PK_STYLE_SEASON PRIMARY KEY (SEASON_CD, STYLE_CD, COLOUR),
+  CONSTRAINT FK_STYLE_SEASON_STYLE_COLOUR FOREIGN KEY (STYLE_CD, COLOUR) REFERENCES dbo.STYLE_COL (STYLE_CD, COLOUR)
+);
+GO
+CREATE OR ALTER PROCEDURE lab.SeedSeasonPrices @season char(4) AS
+BEGIN
+  SET NOCOUNT ON;
+  INSERT dbo.STYLE_SEASON (SEASON_CD, STYLE_CD, COLOUR, COST_PRC, SALE_PRC, RRP)
+  SELECT se.SEASON_CD, sty.STYLE_CD, col.COLOUR,
+         CAST(ROUND(sty.WSP * (1 + (se.SEQ - 1) * 0.025) * 0.44, 2) AS decimal(8, 2)),
+         CAST(ROUND(sty.WSP * (1 + (se.SEQ - 1) * 0.025), 2) AS decimal(8, 2)),
+         CAST(ROUND(sty.RRP * (1 + (se.SEQ - 1) * 0.025), 2) AS decimal(8, 2))
+  FROM dbo.SEASON_MST se
+  JOIN dbo.STYLE_MST sty ON sty.SEASON_TYP IN (se.SEASON_TYP, 'ALL')
+  JOIN dbo.STYLE_COL col ON col.STYLE_CD = sty.STYLE_CD
+  WHERE se.SEASON_CD = @season
+    AND NOT EXISTS (
+      SELECT 1 FROM dbo.STYLE_SEASON p
+      WHERE p.SEASON_CD = se.SEASON_CD AND p.STYLE_CD = sty.STYLE_CD AND p.COLOUR = col.COLOUR
+    );
+END
+GO
+DECLARE season_cursor CURSOR LOCAL FAST_FORWARD FOR SELECT SEASON_CD FROM dbo.SEASON_MST ORDER BY SEQ;
+DECLARE @season_cd char(4);
+OPEN season_cursor;
+FETCH NEXT FROM season_cursor INTO @season_cd;
+WHILE @@FETCH_STATUS = 0
+BEGIN
+  EXEC lab.SeedSeasonPrices @season = @season_cd;
+  FETCH NEXT FROM season_cursor INTO @season_cd;
+END
+CLOSE season_cursor;
+DEALLOCATE season_cursor;
 GO
 CREATE OR ALTER PROCEDURE lab.AddDay @d date AS
 BEGIN
@@ -138,12 +196,13 @@ BEGIN
   INSERT dbo.ORD_LIN (ORD_NO, LIN_NO, STYLE_CD, COLOUR, SIZE_CD, QTY, UNIT_PRC)
   SELECT n.ORD_NO, ROW_NUMBER() OVER (PARTITION BY n.ORD_NO ORDER BY s.STYLE_CD, k.COLOUR, z.SEQ), s.STYLE_CD, k.COLOUR, z.SIZE_CD,
          z.CURVE * c.PACK * (1 + lab.h(CONCAT('q', n.ORD_NO, s.STYLE_CD, k.COLOUR)) % 2),
-         CAST(s.WSP * (100 - c.DISC_PCT) / 100 AS decimal(8, 2))
+         CAST(price.SALE_PRC * (100 - c.DISC_PCT) / 100 AS decimal(8, 2))
   FROM @new n
   JOIN dbo.CUST_MST c ON c.CUST_CD = n.CUST_CD
   JOIN dbo.CUST_PREF p ON p.CUST_CD = c.CUST_CD
   JOIN dbo.STYLE_MST s ON s.GRP_CD = p.GRP_CD AND s.SEASON_TYP IN (@typ, 'ALL')
   JOIN dbo.STYLE_COL k ON k.STYLE_CD = s.STYLE_CD
+  JOIN dbo.STYLE_SEASON price ON price.SEASON_CD = @season AND price.STYLE_CD = s.STYLE_CD AND price.COLOUR = k.COLOUR
   JOIN dbo.SIZE_MST z ON (s.ONE_SIZE = 1 AND z.SIZE_CD = 'OS') OR (s.ONE_SIZE = 0 AND z.SIZE_CD <> 'OS')
   WHERE lab.h(CONCAT('s', n.ORD_NO, s.STYLE_CD)) % 100 < p.PCT
     AND lab.h(CONCAT('c', n.ORD_NO, s.STYLE_CD, k.COLOUR)) % 100 < 50;
@@ -206,6 +265,19 @@ SELECT s.STYLE_CD AS Style, s.STYLE_DESC AS StyleName, g.GRP_DESC AS ProductGrou
        CASE s.ONE_SIZE WHEN 1 THEN 'OS' ELSE 'S, M, L, XL' END AS Sizes,
        s.WSP AS WholesalePriceNZD, s.RRP AS RetailPriceNZD
 FROM dbo.STYLE_MST s JOIN dbo.GRP_MST g ON g.GRP_CD = s.GRP_CD;
+GO
+CREATE OR ALTER VIEW reporting.vw_SeasonalProductRange AS
+SELECT CONCAT(p.SEASON_CD, '-', p.STYLE_CD, '-', UPPER(REPLACE(p.COLOUR, ' ', '-'))) AS ProductCode,
+       p.SEASON_CD AS Season, se.SEASON_DESC AS SeasonName, p.STYLE_CD AS Style, s.STYLE_DESC AS Product,
+       g.GRP_DESC AS Category, p.COLOUR AS Colour,
+       CAST(p.COST_PRC AS decimal(8, 2)) AS CostPriceNZD,
+       CAST(p.SALE_PRC AS decimal(8, 2)) AS SalePriceNZD,
+       CAST(p.RRP AS decimal(8, 2)) AS RetailPriceNZD,
+       CASE s.ONE_SIZE WHEN 1 THEN 'OS' ELSE 'S, M, L, XL' END AS Sizes
+FROM dbo.STYLE_SEASON p
+JOIN dbo.SEASON_MST se ON se.SEASON_CD = p.SEASON_CD
+JOIN dbo.STYLE_MST s ON s.STYLE_CD = p.STYLE_CD
+JOIN dbo.GRP_MST g ON g.GRP_CD = s.GRP_CD;
 GO
 -- Two years of orders the first time (later runs skip days already there).
 DECLARE @d date = '2025-01-06';
