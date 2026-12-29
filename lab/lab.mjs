@@ -74,7 +74,7 @@ async function setUp() {
   }
 }
 
-const DBS = ["Fabrix", "Ledger", "People", "Sales"];
+const DBS = ["Fabrix", "Ledger", "People", "Sales", "StockLevel"];
 
 async function addDays(pools, from, to) {
   for (let n = from; n <= to; n++) {
