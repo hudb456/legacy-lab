@@ -44,6 +44,11 @@ IF OBJECT_ID('dbo.KNIT_RUN') IS NULL
 CREATE TABLE dbo.KNIT_RUN (RUN_ID int IDENTITY PRIMARY KEY, RUN_DT date NOT NULL, MACH_ID smallint NOT NULL REFERENCES dbo.MACH_MST,
   SHIFT_CD char(1) NOT NULL, ITEM_CD varchar(20) NOT NULL REFERENCES dbo.ITEM_MST, QTY_GOOD int NOT NULL, QTY_SECONDS int NOT NULL, YARN_KG decimal(8, 2) NOT NULL);
 GO
+-- Add precise movement times without changing existing stock or historical movement dates.
+IF COL_LENGTH('dbo.STK_TRN', 'TRN_AT') IS NULL
+  ALTER TABLE dbo.STK_TRN ADD TRN_AT datetime2(0) NULL;
+UPDATE dbo.STK_TRN SET TRN_AT = CONVERT(datetime2(0), TRN_DT) WHERE TRN_AT IS NULL;
+GO
 IF NOT EXISTS (SELECT 1 FROM dbo.LOC_MST)
 INSERT dbo.LOC_MST VALUES ('YRN-STORE', 'Yarn store'), ('KNIT-FLR', 'Knitting floor'), ('FIN-WH', 'Finished goods warehouse'), ('TRIM-STORE', 'Trims store');
 IF NOT EXISTS (SELECT 1 FROM dbo.ITEM_MST)
@@ -76,15 +81,15 @@ IF NOT EXISTS (SELECT 1 FROM dbo.MACH_MST)
 INSERT dbo.MACH_MST VALUES (1, 'Flatbed 1', 12, 'CRW'), (2, 'Flatbed 2', 12, 'CRW'), (3, 'Flatbed 3', 7, 'CBL'), (4, 'Flatbed 4', 10, 'ZIP'), (5, 'Flatbed 5', 12, 'BNE'), (6, 'Flatbed 6', 10, 'SCF');
 GO
 -- Opening stock, the first time only.
-IF NOT EXISTS (SELECT 1 FROM dbo.STK_BAL)
 INSERT dbo.STK_BAL (ITEM_CD, LOC_CD, QTY_OH, LAST_MOVE_DT)
-SELECT ITEM_CD,
-       CASE ITEM_TYP WHEN 'YRN' THEN 'YRN-STORE' WHEN 'TRM' THEN 'TRIM-STORE' ELSE 'FIN-WH' END,
-       CASE ITEM_TYP WHEN 'YRN' THEN 250 + lab.h(CONCAT('o', ITEM_CD)) % 400
-                     WHEN 'TRM' THEN 4000 + lab.h(CONCAT('o', ITEM_CD)) % 6000
-                     ELSE 30 + lab.h(CONCAT('o', ITEM_CD)) % 120 END,
+SELECT i.ITEM_CD,
+       CASE i.ITEM_TYP WHEN 'YRN' THEN 'YRN-STORE' WHEN 'TRM' THEN 'TRIM-STORE' ELSE 'FIN-WH' END,
+       CASE i.ITEM_TYP WHEN 'YRN' THEN 250 + lab.h(CONCAT('o', i.ITEM_CD)) % 400
+                       WHEN 'TRM' THEN 4000 + lab.h(CONCAT('o', i.ITEM_CD)) % 6000
+                       ELSE 30 + lab.h(CONCAT('o', i.ITEM_CD)) % 120 END,
        NULL
-FROM dbo.ITEM_MST;
+FROM dbo.ITEM_MST i
+WHERE NOT EXISTS (SELECT 1 FROM dbo.STK_BAL b WHERE b.ITEM_CD = i.ITEM_CD);
 GO
 -- Adds one day's knitting, yarn issues, despatches and deliveries, and updates stock.
 -- Same day, same numbers, so it's safe to rerun.
@@ -92,7 +97,7 @@ CREATE OR ALTER PROCEDURE lab.AddDay @d date AS
 BEGIN
   SET NOCOUNT ON;
   IF DATENAME(weekday, @d) = 'Sunday' OR EXISTS (SELECT 1 FROM dbo.STK_TRN WHERE TRN_DT = @d) RETURN;
-  DECLARE @t TABLE (ITEM_CD varchar(20), LOC_CD varchar(10), TRN_TYP char(3), QTY decimal(12, 2), REF_NO varchar(20));
+  DECLARE @t TABLE (ITEM_CD varchar(20), LOC_CD varchar(10), TRN_TYP char(3), QTY decimal(12, 2), REF_NO varchar(20), TRN_AT datetime2(0));
   DECLARE @ds varchar(10) = CONVERT(varchar(10), @d, 23);
 
   -- Knitting: each machine, day and night shift (days only on Saturday), one colour and size per shift.
@@ -110,13 +115,17 @@ BEGIN
     AND NOT (DATENAME(weekday, @d) = 'Saturday' AND s.SHIFT_CD = 'N');
 
   -- Knitted garments go into the warehouse; the yarn they used comes out of the yarn store.
-  INSERT @t SELECT r.ITEM_CD, 'FIN-WH', 'PRD', SUM(r.QTY_GOOD), CONCAT('KR', FORMAT(@d, 'yyMMdd')) FROM dbo.KNIT_RUN r WHERE r.RUN_DT = @d GROUP BY r.ITEM_CD;
+  INSERT @t SELECT r.ITEM_CD, 'FIN-WH', 'PRD', SUM(r.QTY_GOOD), CONCAT('KR', FORMAT(@d, 'yyMMdd')),
+                   DATEADD(MINUTE, lab.h(CONCAT('prd-time', @ds, r.ITEM_CD)) % 120, DATEADD(HOUR, 13, CONVERT(datetime2(0), @d)))
+  FROM dbo.KNIT_RUN r WHERE r.RUN_DT = @d GROUP BY r.ITEM_CD;
   INSERT @t SELECT CONCAT('YRN-', CASE i.STYLE_CD WHEN 'CRW' THEN 'MER' WHEN 'BNE' THEN 'MER' ELSE 'LMB' END, '-', SUBSTRING(i.ITEM_CD, 5, 3)),
-                   'YRN-STORE', 'ISS', -SUM(r.YARN_KG), CONCAT('KR', FORMAT(@d, 'yyMMdd'))
+                   'YRN-STORE', 'ISS', -SUM(r.YARN_KG), CONCAT('KR', FORMAT(@d, 'yyMMdd')),
+                   DATEADD(MINUTE, lab.h(CONCAT('yarn-issue-time', @ds)) % 60, DATEADD(HOUR, 8, CONVERT(datetime2(0), @d)))
   FROM dbo.KNIT_RUN r JOIN dbo.ITEM_MST i ON i.ITEM_CD = r.ITEM_CD WHERE r.RUN_DT = @d
   GROUP BY CONCAT('YRN-', CASE i.STYLE_CD WHEN 'CRW' THEN 'MER' WHEN 'BNE' THEN 'MER' ELSE 'LMB' END, '-', SUBSTRING(i.ITEM_CD, 5, 3));
   -- Trims used: a label, tag and bag per garment; buttons for cardigans, zips for quarter-zips.
-  INSERT @t SELECT t.ITEM_CD, 'TRIM-STORE', 'ISS', -SUM(r.QTY_GOOD * t.PER), CONCAT('KR', FORMAT(@d, 'yyMMdd'))
+  INSERT @t SELECT t.ITEM_CD, 'TRIM-STORE', 'ISS', -SUM(r.QTY_GOOD * t.PER), CONCAT('KR', FORMAT(@d, 'yyMMdd')),
+                   DATEADD(MINUTE, lab.h(CONCAT('trim-issue-time', @ds)) % 60, DATEADD(HOUR, 9, CONVERT(datetime2(0), @d)))
   FROM dbo.KNIT_RUN r JOIN dbo.ITEM_MST i ON i.ITEM_CD = r.ITEM_CD
   CROSS APPLY (VALUES ('TRM-LBL-WVN', 1), ('TRM-TAG-SWG', 1), ('TRM-BAG-PLY', 1),
                       ('TRM-BTN-20', CASE i.STYLE_CD WHEN 'CBL' THEN 5 ELSE 0 END), ('TRM-ZIP-18', CASE i.STYLE_CD WHEN 'ZIP' THEN 1 ELSE 0 END)) t (ITEM_CD, PER)
@@ -124,24 +133,30 @@ BEGIN
 
   -- Despatches to retailers: some garments each day, never more than are in stock.
   INSERT @t SELECT b.ITEM_CD, 'FIN-WH', 'DSP',
-                   -CAST(LEAST(b.QTY_OH, CASE i.STYLE_CD WHEN 'BNE' THEN 45 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 50 WHEN 'SCF' THEN 22 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 25 ELSE 4 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 18 END) AS int), CONCAT('DN', FORMAT(@d, 'yyMMdd'), lab.h(CONCAT('o', @ds, b.ITEM_CD)) % 9)
+                   -CAST(LEAST(b.QTY_OH, CASE i.STYLE_CD WHEN 'BNE' THEN 45 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 50 WHEN 'SCF' THEN 22 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 25 ELSE 4 + lab.h(CONCAT('d', @ds, b.ITEM_CD)) % 18 END) AS int),
+                   CONCAT('DN', FORMAT(@d, 'yyMMdd'), lab.h(CONCAT('o', @ds, b.ITEM_CD)) % 9),
+                   DATEADD(MINUTE, lab.h(CONCAT('dispatch-time', @ds, b.ITEM_CD)) % 60, DATEADD(HOUR, 16, CONVERT(datetime2(0), @d)))
   FROM dbo.STK_BAL b JOIN dbo.ITEM_MST i ON i.ITEM_CD = b.ITEM_CD
   WHERE i.ITEM_TYP = 'FG' AND b.QTY_OH > 0 AND (i.STYLE_CD IN ('BNE', 'SCF') OR lab.h(CONCAT('p', @ds, b.ITEM_CD)) % 3 = 0) AND DATENAME(weekday, @d) <> 'Saturday';
 
   -- Deliveries: yarn and trims below their reorder level arrive a few days later (here: when the day's hash says so).
   INSERT @t SELECT b.ITEM_CD, b.LOC_CD, 'REC',
                    CASE i.ITEM_TYP WHEN 'YRN' THEN 200 + lab.h(CONCAT('q', @ds, b.ITEM_CD)) % 150 ELSE 5000 + lab.h(CONCAT('q', @ds, b.ITEM_CD)) % 3000 END,
-                   CONCAT('GRN', FORMAT(@d, 'yyMMdd'))
+                   CONCAT('GRN', FORMAT(@d, 'yyMMdd')),
+                   DATEADD(MINUTE, lab.h(CONCAT('receipt-time', @ds, b.ITEM_CD)) % 60, DATEADD(HOUR, 10, CONVERT(datetime2(0), @d)))
   FROM dbo.STK_BAL b JOIN dbo.ITEM_MST i ON i.ITEM_CD = b.ITEM_CD
   WHERE i.ITEM_TYP IN ('YRN', 'TRM') AND b.QTY_OH < i.REORDER_LVL * 1.3 AND lab.h(CONCAT('r', @ds, b.ITEM_CD)) % 3 = 0 AND DATENAME(weekday, @d) <> 'Saturday';
 
   -- Now and then a stock count finds a difference.
-  INSERT @t SELECT TOP (1) b.ITEM_CD, b.LOC_CD, 'ADJ', CASE WHEN lab.h(CONCAT('s', @ds)) % 2 = 0 THEN -1 ELSE 1 END * (1 + lab.h(CONCAT('a', @ds)) % 4), CONCAT('CNT', FORMAT(@d, 'yyMMdd'))
+  INSERT @t SELECT TOP (1) b.ITEM_CD, b.LOC_CD, 'ADJ', CASE WHEN lab.h(CONCAT('s', @ds)) % 2 = 0 THEN -1 ELSE 1 END * (1 + lab.h(CONCAT('a', @ds)) % 4),
+                   CONCAT('CNT', FORMAT(@d, 'yyMMdd')),
+                   DATEADD(MINUTE, lab.h(CONCAT('adjustment-time', @ds)) % 60, DATEADD(HOUR, 18, CONVERT(datetime2(0), @d)))
   FROM dbo.STK_BAL b JOIN dbo.ITEM_MST i ON i.ITEM_CD = b.ITEM_CD
   WHERE i.ITEM_TYP = 'FG' AND b.QTY_OH > 5 AND lab.h(CONCAT('c', @ds)) % 4 = 0
   ORDER BY lab.h(CONCAT(@ds, b.ITEM_CD));
 
-  INSERT dbo.STK_TRN (TRN_DT, ITEM_CD, LOC_CD, TRN_TYP, QTY, REF_NO) SELECT @d, ITEM_CD, LOC_CD, TRN_TYP, QTY, REF_NO FROM @t WHERE QTY <> 0;
+  INSERT dbo.STK_TRN (TRN_DT, TRN_AT, ITEM_CD, LOC_CD, TRN_TYP, QTY, REF_NO)
+  SELECT @d, TRN_AT, ITEM_CD, LOC_CD, TRN_TYP, QTY, REF_NO FROM @t WHERE QTY <> 0;
   MERGE dbo.STK_BAL AS b
   USING (SELECT ITEM_CD, LOC_CD, SUM(QTY) AS QTY FROM @t GROUP BY ITEM_CD, LOC_CD) AS m ON b.ITEM_CD = m.ITEM_CD AND b.LOC_CD = m.LOC_CD
   WHEN MATCHED THEN UPDATE SET QTY_OH = CASE WHEN b.QTY_OH + m.QTY < 0 THEN 0 ELSE b.QTY_OH + m.QTY END, LAST_MOVE_DT = @d
@@ -176,11 +191,39 @@ CREATE OR ALTER VIEW reporting.vw_StockMovements AS
 SELECT t.TRN_DT AS MovementDate, t.ITEM_CD AS ItemCode, i.ITEM_DESC AS Description, i.COLOUR AS Colour, i.SIZE_CD AS Size, l.LOC_DESC AS Location,
        CASE t.TRN_TYP WHEN 'REC' THEN 'Received' WHEN 'ISS' THEN 'Issued to knitting' WHEN 'PRD' THEN 'Knitted'
                       WHEN 'DSP' THEN 'Despatched' ELSE 'Stock count adjustment' END AS Movement,
-       t.QTY AS Quantity, CASE i.UOM WHEN 'KG' THEN 'kg' ELSE 'each' END AS Unit, t.REF_NO AS Reference
+       t.QTY AS Quantity, CASE i.UOM WHEN 'KG' THEN 'kg' ELSE 'each' END AS Unit, t.REF_NO AS Reference,
+       t.TRN_AT AS MovementAt
 FROM dbo.STK_TRN t JOIN dbo.ITEM_MST i ON i.ITEM_CD = t.ITEM_CD JOIN dbo.LOC_MST l ON l.LOC_CD = t.LOC_CD;
 GO
 CREATE OR ALTER VIEW reporting.vw_DailyKnitting AS
 SELECT r.RUN_DT AS KnitDate, m.MACH_NM AS Machine, CASE r.SHIFT_CD WHEN 'D' THEN 'Day' ELSE 'Night' END AS Shift,
        i.ITEM_DESC AS Style, i.COLOUR AS Colour, i.SIZE_CD AS Size, r.QTY_GOOD AS Garments, r.QTY_SECONDS AS Seconds, r.YARN_KG AS YarnKg
 FROM dbo.KNIT_RUN r JOIN dbo.MACH_MST m ON m.MACH_ID = r.MACH_ID JOIN dbo.ITEM_MST i ON i.ITEM_CD = r.ITEM_CD;
+GO
+CREATE OR ALTER VIEW reporting.vw_ProductStockLevels AS
+SELECT i.ITEM_CD AS ItemCode, i.ITEM_DESC AS Description,
+       CASE i.ITEM_TYP WHEN 'YRN' THEN 'Yarn' WHEN 'TRM' THEN 'Trims' ELSE 'Finished garment' END AS Category,
+       i.STYLE_CD AS Style, i.COLOUR AS Colour, i.SIZE_CD AS Size,
+       CASE i.UOM WHEN 'KG' THEN 'kg' ELSE 'each' END AS Unit,
+       SUM(b.QTY_OH) AS AvailableQuantity, i.REORDER_LVL AS ReorderLevel,
+       CASE WHEN SUM(b.QTY_OH) < i.REORDER_LVL THEN 'Yes' ELSE 'No' END AS BelowReorderLevel,
+       CAST(SUM(b.QTY_OH * i.UNIT_COST) AS decimal(12, 2)) AS StockValueNZD,
+       COUNT(*) AS LocationCount, MAX(b.LAST_MOVE_DT) AS LastMovementDate
+FROM dbo.ITEM_MST i
+JOIN dbo.STK_BAL b ON b.ITEM_CD = i.ITEM_CD
+GROUP BY i.ITEM_CD, i.ITEM_DESC, i.ITEM_TYP, i.STYLE_CD, i.COLOUR, i.SIZE_CD, i.UOM, i.REORDER_LVL;
+GO
+CREATE OR ALTER VIEW reporting.vw_DailyStockActivity AS
+SELECT t.TRN_DT AS ActivityDate, i.ITEM_CD AS ItemCode, i.ITEM_DESC AS Description,
+       CASE i.ITEM_TYP WHEN 'YRN' THEN 'Yarn' WHEN 'TRM' THEN 'Trims' ELSE 'Finished garment' END AS Category,
+       i.STYLE_CD AS Style, i.COLOUR AS Colour, i.SIZE_CD AS Size,
+       CASE i.UOM WHEN 'KG' THEN 'kg' ELSE 'each' END AS Unit,
+       SUM(CASE WHEN t.TRN_TYP = 'PRD' THEN t.QTY ELSE 0 END) AS ProductionAdded,
+       SUM(CASE WHEN t.TRN_TYP = 'DSP' THEN -t.QTY ELSE 0 END) AS DispatchDeducted,
+       SUM(CASE WHEN t.TRN_TYP = 'REC' THEN t.QTY ELSE 0 END) AS Received,
+       SUM(CASE WHEN t.TRN_TYP = 'ISS' THEN -t.QTY ELSE 0 END) AS IssuedToProduction,
+       COUNT(*) AS MovementCount, MAX(t.TRN_AT) AS LastMovementAt
+FROM dbo.STK_TRN t
+JOIN dbo.ITEM_MST i ON i.ITEM_CD = t.ITEM_CD
+GROUP BY t.TRN_DT, i.ITEM_CD, i.ITEM_DESC, i.ITEM_TYP, i.STYLE_CD, i.COLOUR, i.SIZE_CD, i.UOM;
 GO
