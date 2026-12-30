@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="InLine's practical operations guide for the local SQL Server demo.">
+  <title>InLine | Operations guide</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- THESIS: InLine puts a clear route through local operations ahead of platform branding.
+       OWN-WORLD: Deep blue navigation, bright mint highlights, white reading surfaces and precise rules.
+       STORY: Understand the stack, start it safely, connect the right client, then diagnose failures.
+       FIRST VIEWPORT: An InLine navigation rail and an oversized operations introduction alongside a connection reference.
+       FORM: A practical operating manual built around the reader's next action. -->
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="topbar">
+    <a class="brand" href="#top" aria-label="InLine home"><span class="brand-mark" aria-hidden="true">in<span>.</span></span><span>InLine</span></a>
+    <a class="repo-link" href="https://github.com/hudb456/legacy-lab">View repository <span aria-hidden="true">↗</span></a>
+  </header>
+
+  <div class="layout" id="top">
+    <aside class="sidebar" aria-label="Guide navigation">
+      <p class="side-title">InLine <span>Operations guide</span></p>
+      <nav aria-label="On this page">
+        <a href="#overview">Overview</a>
+        <a href="#start">Start the lab</a>
+        <a href="#connect">Connect clients</a>
+        <a href="#databases">Explore databases</a>
+        <a href="#troubleshooting">Troubleshooting</a>
+        <a href="#operations">Stop &amp; preserve data</a>
+      </nav>
+      <p class="side-note">Your reference for<br>the local SQL demo.</p>
+    </aside>
+
+    <main id="main">
+      <section class="hero" id="overview">
+        <div class="hero-copy">
+          <h1>Make the connection.<br><em>Keep things moving.</em></h1>
+          <p class="lead">Your InLine reference for starting the local SQL Server demo, connecting your tools, and finding a way forward when something goes wrong.</p>
+          <a class="primary-link" href="#start">Get started <span aria-hidden="true">↓</span></a>
+        </div>
+        <div class="connection-panel">
+          <div class="panel-top"><span>YOUR LOCAL CONNECTION</span></div>
+          <p class="panel-label">Local SQL Server address</p>
+          <code>tcp:127.0.0.1,14333</code>
+          <p>Docker runs the engine. SSMS is a client, not the server.</p>
+          <div class="panel-footer"><span>LOCAL MACHINE ONLY</span><span>SQL SERVER 2022</span></div>
+        </div>
+      </section>
+
+      <section class="section intro-section">
+        <div class="section-heading">
+          <h2>Understand the setup.</h2>
+          <p>The distinction makes troubleshooting much easier.</p>
+        </div>
+        <div class="roles">
+          <article><span class="role-symbol" aria-hidden="true">▦</span><h3>Docker runs the lab</h3><p>Docker Desktop runs the SQL Server engine and the lab worker. The worker sets up the demo data and writes nightly exports.</p></article>
+          <article><span class="role-symbol" aria-hidden="true">↗</span><h3>SSMS connects to it</h3><p>SQL Server Management Studio is a client for exploring and managing SQL Server. Installing SSMS alone does not install the database engine.</p></article>
+        </div>
+      </section>
+
+      <section class="section" id="start">
+        <div class="section-heading"><h2>Start the lab</h2><p>Allow a few minutes on the first run.</p></div>
+        <div class="steps">
+          <article class="step"><span class="step-num">1</span><div><h3>Start Docker Desktop</h3><p>Open Docker Desktop and wait until it is running.</p></div></article>
+          <article class="step"><span class="step-num">2</span><div><h3>Open PowerShell in the active lab folder</h3><p>The active Compose folder for this setup is <code>C:\Users\benhu\legacy-lab</code>.</p><pre><code>cd C:\Users\benhu\legacy-lab
+powershell -ExecutionPolicy Bypass -File .\start.ps1</code></pre></div></article>
+          <article class="step"><span class="step-num">3</span><div><h3>Let setup finish</h3><p>On first start, accept the SQL Server Developer license when prompted. The script creates an ignored <code>.env</code> file with local passwords, starts the services, and waits for the lab to be ready.</p><p>If startup fails, check Docker Desktop and inspect the service status and logs from the same folder:</p><pre><code>docker compose ps
+docker compose logs --tail 30 lab</code></pre></div></article>
+        </div>
+      </section>
+
+      <section class="section" id="connect">
+        <div class="section-heading"><h2>Connect with the right login</h2><p>Each account has a distinct job. Keep passwords in the active <code>.env</code>; never publish or share that file.</p></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th scope="col">Use</th><th scope="col">Login</th><th scope="col">Password in .env</th><th scope="col">Access</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">SSMS / admin</th><td><code>sa</code></td><td><code>SA_PASSWORD</code></td><td>Administration</td></tr>
+              <tr><th scope="row">Point reporting</th><td><code>point_reader</code></td><td><code>READER_PASSWORD</code></td><td>Read-only reporting views</td></tr>
+              <tr><th scope="row">Order intake</th><td><code>point_orders</code></td><td><code>ORDERS_PASSWORD</code></td><td>Run the Sales order procedure</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="connect-grid">
+          <article><h3>In SSMS</h3><ol><li>Choose <strong>Database Engine</strong> and enter <code>tcp:127.0.0.1,14333</code> as the server.</li><li>Choose SQL Server Authentication, enter <code>sa</code>, and use <code>SA_PASSWORD</code> from the active <code>.env</code>.</li><li>Trust the server certificate if prompted for this local lab, then connect.</li></ol></article>
+          <article><h3>In Point</h3><ol><li>Go to <strong>Configuration → Connections → Connect a system → A database</strong>.</li><li>Enter the local server address, choose a database, and trust the server's own certificate.</li><li>Use <code>point_reader</code> and <code>READER_PASSWORD</code>. Create one connection per database and select the reporting views you need.</li></ol><p>For Sales order intake, configure <code>intake.usp_AddOrder</code> with <code>point_orders</code> and <code>ORDERS_PASSWORD</code>. Point connectivity has not been independently confirmed here.</p></article>
+        </div>
+        <p class="note"><strong>Where is the password?</strong> Find the named variable in <code>C:\Users\benhu\legacy-lab\.env</code> locally. The variable names are shown here; their values are not.</p>
+      </section>
+
+      <section class="section" id="databases">
+        <div class="section-heading"><h2>Four systems to explore</h2><p>One SQL Server, four fictional business databases.</p></div>
+        <div class="database-list">
+          <article><span>F</span><div><h3>Fabrix</h3><p>Stock, yarn, garments and knitting activity.</p></div><code>reporting.vw_Inventory</code></article>
+          <article><span>L</span><div><h3>Ledger</h3><p>Supplier and customer invoices.</p></div><code>reporting.vw_MonthlySpend</code></article>
+          <article><span>P</span><div><h3>People</h3><p>Headcount, absence and training.</p></div><code>reporting.vw_Headcount</code></article>
+          <article><span>S</span><div><h3>Sales</h3><p>Wholesale customers, styles and orders.</p></div><code>reporting.vw_OrderLines</code></article>
+        </div>
+        <p class="section-foot">These are examples of the read-only <code>reporting</code> views. See the repository README for the full list and demo ideas.</p>
+      </section>
+
+      <section class="section" id="troubleshooting">
+        <div class="section-heading"><h2>When a connection fails</h2><p>Start with the error. It tells you which layer to investigate.</p></div>
+        <div class="diagnoses">
+          <article><div class="error-code">18456</div><div><h3>Authentication failed</h3><p>The server was reached, but SQL Server rejected the login. Check the username and its matching password from the active <code>.env</code>; confirm you are connecting to the intended instance.</p><p>SQL Server persists credentials in its data volume. Changing <code>SA_PASSWORD</code> in <code>.env</code> after initialization does not automatically change the existing <code>sa</code> password. Reconcile the existing login securely rather than deleting data to fix a password.</p></div></article>
+          <article><div class="error-code">1225</div><div><h3>Connection refused</h3><p>The network connection could not be established. Check Docker Desktop, run <code>docker compose ps</code> in the active folder, and confirm the SQL service is running and listening on local port <code>14333</code>. Check the exact server address and wait for startup to finish.</p></div></article>
+        </div>
+      </section>
+
+      <section class="section operations" id="operations">
+        <div><h2>Stop safely.<br><em>Keep your data.</em></h2><p>Stopping the lab is not the same as resetting it.</p></div>
+        <div class="operations-copy"><h3>Normal stop</h3><p>From the active folder, run <code>.\stop.ps1</code>. This stops the lab and keeps its data.</p><h3>Before a reset</h3><p><strong>Deleting the Docker volume <code>legacy-lab_sqldata</code> deletes the databases stored in it.</strong> The repository's <code>reset.ps1</code> also deletes the lab's exports after confirmation. Only reset when you intentionally want a fresh lab and have protected anything you need.</p></div>
+      </section>
+      <footer><span>InLine <span class="footer-divider">/</span> Operations guide</span><a href="#top">Back to top ↑</a></footer>
+    </main>
+  </div>
+</body>
+</html>

@@ -2,6 +2,8 @@
 
 A pretend on-prem server on your own computer, for building and testing agents that take data from old business systems. It runs in Docker and only this computer can reach it.
 
+The [InLine operations guide](docs/index.html) brings the local startup, connection and troubleshooting instructions together. To publish it with GitHub Pages, push these changes to the repository, then in **Settings → Pages** choose **Deploy from a branch**, select the branch containing the site and the `/docs` folder, and save. Pages availability and visibility depend on the repository and account settings. The site does not provide GitHub sign-in or access control; do not publish secrets.
+
 ## What's in it
 
 One SQL Server (2022 Developer edition) running four made-up legacy systems for Fabrix-Koru Knitwear, the example knitwear maker used throughout Bridge's demos. Its stock and knitting system is called Fabrix; the others have plain names (Ledger, People, Sales). You can add your own databases alongside them. Each has old-style tables (`PRD_RUN`, `APINV`, `EMP`…) and tidy read-only views in a `reporting` schema, the way a customer's IT team would usually expose data.
