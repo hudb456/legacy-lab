@@ -47,6 +47,7 @@ GO
 -- Add precise movement times without changing existing stock or historical movement dates.
 IF COL_LENGTH('dbo.STK_TRN', 'TRN_AT') IS NULL
   ALTER TABLE dbo.STK_TRN ADD TRN_AT datetime2(0) NULL;
+GO
 UPDATE dbo.STK_TRN SET TRN_AT = CONVERT(datetime2(0), TRN_DT) WHERE TRN_AT IS NULL;
 GO
 IF NOT EXISTS (SELECT 1 FROM dbo.LOC_MST)
